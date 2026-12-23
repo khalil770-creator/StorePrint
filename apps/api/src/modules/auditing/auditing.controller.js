@@ -70,14 +70,19 @@ exports.getTemplate = async (req, res) => {
 
 exports.updateTemplate = async (req, res) => {
   try {
-    const { name, description, status, categories = [] } = req.body;
-    await query(
-      `UPDATE audit_templates SET name=$1, description=$2, status=$3, updated_at=NOW()
-       WHERE id=$4 AND brand_id=$5`,
-      [name, description, status || 'draft', req.params.id, req.user.brand_id]
+    const { name, description, status, categories } = req.body;
+    // COALESCE keeps existing values when a field is not sent (e.g. publish/unpublish only sends status)
+    const { rows: upd } = await query(
+      `UPDATE audit_templates SET name=COALESCE($1,name), description=COALESCE($2,description),
+              status=COALESCE($3,status), updated_at=NOW()
+       WHERE id=$4 AND brand_id=$5 RETURNING id`,
+      [name ?? null, description ?? null, status ?? null, req.params.id, req.user.brand_id]
     );
+    if (!upd.length) return res.status(404).json({ error: 'Template not found' });
 
-    // Replace categories and questions
+    // Only replace categories/questions when the client actually sent them.
+    // Otherwise (e.g. publish toggle) leave the existing structure untouched.
+    if (!Array.isArray(categories)) return res.json({ message: 'Template updated' });
     const { rows: existingCats } = await query(
       `SELECT id FROM audit_template_categories WHERE template_id=$1`,
       [req.params.id]

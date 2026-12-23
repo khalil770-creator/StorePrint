@@ -43,7 +43,7 @@ export default function AuditTemplates() {
     const newStatus = t.status === 'published' ? 'draft' : 'published'
     setTogglingId(t.id)
     try {
-      await client.put(`/auditing/templates/${t.id}`, { ...t, status: newStatus })
+      await client.put(`/auditing/templates/${t.id}`, { status: newStatus })
       queryClient.invalidateQueries({ queryKey: ['audit-templates'] })
     } catch { alert('Failed to update template.') }
     finally { setTogglingId(null) }
