@@ -4,9 +4,11 @@ const { query } = require('../../config/db');
 
 exports.listCampaigns = async (req, res) => {
   try {
-    const { status, brand_id } = req.query;
+    // exclude_drafts=true is sent by staff screens (the admin portal omits it so drafts can be managed)
+    const { status, brand_id, exclude_drafts } = req.query;
     const params = [req.user.brand_id];
     let where = 'WHERE c.brand_id=$1';
+    if (exclude_drafts === 'true') where += ` AND c.status <> 'draft'`;
     if (status)   { params.push(status);   where += ` AND c.status=$${params.length}`; }
     if (brand_id) { params.push(brand_id); where += ` AND c.brand_id=$${params.length}`; }
     const { rows } = await query(
@@ -179,10 +181,13 @@ exports.confirmCampaign = async (req, res) => {
   try {
     const { store_id, photo_url, notes, gps } = req.body;
     const { rows: camp } = await query(
-      `SELECT id FROM campaigns WHERE id=$1 AND brand_id=$2`,
+      `SELECT id, status FROM campaigns WHERE id=$1 AND brand_id=$2`,
       [req.params.id, req.user.brand_id]
     );
     if (!camp.length) return res.status(404).json({ error: 'Campaign not found' });
+    if (camp[0].status === 'draft') {
+      return res.status(400).json({ error: 'This campaign is not published yet', code: 'CAMPAIGN_NOT_PUBLISHED' });
+    }
 
     const { rows } = await query(
       `INSERT INTO campaign_confirmations

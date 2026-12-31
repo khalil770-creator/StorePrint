@@ -30,7 +30,7 @@ export default function CampaignFeedScreen({ navigation }) {
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['campaigns'],
-    queryFn: () => client.get('/campaigns').then(r => r.data),
+    queryFn: () => client.get('/campaigns', { params: { exclude_drafts: 'true' } }).then(r => r.data),
   });
   const campaigns = Array.isArray(data) ? data : (data?.data || []);
 

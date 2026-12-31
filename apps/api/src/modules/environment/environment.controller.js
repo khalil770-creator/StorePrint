@@ -131,10 +131,13 @@ exports.submitChecklist = async (req, res) => {
     if (!store_id) return res.status(400).json({ error: 'store_id is required' });
 
     const { rows: cl } = await query(
-      `SELECT id FROM environment_checklists WHERE id=$1 AND brand_id=$2`,
+      `SELECT id, is_active FROM environment_checklists WHERE id=$1 AND brand_id=$2`,
       [req.params.id, req.user.brand_id]
     );
     if (!cl.length) return res.status(404).json({ error: 'Checklist not found' });
+    if (cl[0].is_active === false) {
+      return res.status(400).json({ error: 'This checklist is not published', code: 'CHECKLIST_NOT_PUBLISHED' });
+    }
 
     // Score: count ok items / total non-na items
     const totalItems = items.filter(i => i.status !== 'na').length;

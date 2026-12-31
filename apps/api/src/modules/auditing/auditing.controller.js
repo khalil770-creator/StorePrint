@@ -166,10 +166,13 @@ exports.createSchedule = async (req, res) => {
     const { template_id, store_id, frequency, next_due, assigned_to, type } = req.body;
     // Verify template and store belong to this brand
     const { rows: tmplCheck } = await query(
-      `SELECT id FROM audit_templates WHERE id=$1 AND brand_id=$2`,
+      `SELECT id, status FROM audit_templates WHERE id=$1 AND brand_id=$2`,
       [template_id, req.user.brand_id]
     );
     if (!tmplCheck.length) return res.status(404).json({ error: 'Template not found' });
+    if (tmplCheck[0].status !== 'published') {
+      return res.status(400).json({ error: 'This template is not published', code: 'TEMPLATE_NOT_PUBLISHED' });
+    }
     const { rows: storeCheck } = await query(
       `SELECT id FROM stores WHERE id=$1 AND brand_id=$2`,
       [store_id, req.user.brand_id]
