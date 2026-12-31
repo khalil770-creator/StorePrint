@@ -7,7 +7,8 @@ import Badge from '../../components/Badge';
 import PageHeader from '../../components/PageHeader';
 
 const fetchStores = async () => {
-  const res = await client.get('/stores');
+  // the API paginates (default 50); ask for everything and paginate in the UI
+  const res = await client.get('/stores', { params: { page: 1, limit: 100000 } });
   return res.data;
 };
 
@@ -139,6 +140,8 @@ function StoreCard({ store, onClick }) {
 export default function StoresList() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
+  const [pageSize, setPageSize] = useState(20); // 0 = All
+  const [page, setPage] = useState(1);
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['stores'],
@@ -154,6 +157,19 @@ export default function StoresList() {
       (s.name ?? '').toLowerCase().includes(q) ||
       (s.city ?? '').toLowerCase().includes(q)
     );
+  });
+
+  const total = filtered.length;
+  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const startIdx = pageSize === 0 ? 0 : (currentPage - 1) * pageSize;
+  const endIdx = pageSize === 0 ? total : Math.min(startIdx + pageSize, total);
+  const visible = filtered.slice(startIdx, endIdx);
+
+  const pagerBtn = (disabled) => ({
+    padding: '6px 14px', borderRadius: 8, border: '1px solid #D1D5DB',
+    background: '#fff', fontSize: 13, fontWeight: 600,
+    cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1,
   });
 
   const actions = (
@@ -180,7 +196,7 @@ export default function StoresList() {
           type="text"
           placeholder="Search by name or city…"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => { setSearch(e.target.value); setPage(1); }}
           aria-label="Search stores"
         />
       </div>
@@ -199,13 +215,44 @@ export default function StoresList() {
       )}
       {!isLoading && !isError && filtered.length > 0 && (
         <div style={styles.grid}>
-          {filtered.map((store) => (
+          {visible.map((store) => (
             <StoreCard
               key={store.id}
               store={store}
               onClick={() => navigate(`/admin/stores/${store.id}`)}
             />
           ))}
+        </div>
+      )}
+
+      {!isLoading && !isError && total > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      flexWrap: 'wrap', gap: 12, padding: '16px 4px', fontSize: 13 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            Rows per page
+            <select
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+              aria-label="Rows per page"
+              style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #D1D5DB', fontSize: 13 }}
+            >
+              <option value={10}>10</option>
+              <option value={20}>20</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+              <option value={0}>All</option>
+            </select>
+          </label>
+          <span>Showing {startIdx + 1}–{endIdx} of {total}</span>
+          {pageSize !== 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button style={pagerBtn(currentPage <= 1)} disabled={currentPage <= 1}
+                      onClick={() => setPage(currentPage - 1)}>Previous</button>
+              <span>Page {currentPage} of {totalPages}</span>
+              <button style={pagerBtn(currentPage >= totalPages)} disabled={currentPage >= totalPages}
+                      onClick={() => setPage(currentPage + 1)}>Next</button>
+            </div>
+          )}
         </div>
       )}
     </div>
