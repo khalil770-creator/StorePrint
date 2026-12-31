@@ -9,6 +9,7 @@ router.use(authenticate);
 router.get('/templates',                    requirePermission('signage', 'read'),   ctrl.listTemplates);
 router.post('/templates',                   requirePermission('signage', 'create'), ctrl.createTemplate);
 router.get('/templates/:id',                requirePermission('signage', 'read'),   ctrl.getTemplate);
+router.put('/templates/:id',                requirePermission('signage', 'update'), ctrl.updateTemplate);
 
 // Print requests
 router.get('/print-requests',               requirePermission('signage', 'read'),   ctrl.listPrintRequests);

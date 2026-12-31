@@ -4,9 +4,10 @@ const { query } = require('../../config/db');
 
 exports.listTemplates = async (req, res) => {
   try {
-    const { category } = req.query;
+    // Staff screens get active templates only; the admin portal passes ?include_inactive=true to manage all
+    const { category, include_inactive } = req.query;
     const params = [req.user.brand_id];
-    let where = 'WHERE st.brand_id=$1 AND st.is_active=true';
+    let where = 'WHERE st.brand_id=$1' + (include_inactive === 'true' ? '' : ' AND st.is_active=true');
     if (category) { params.push(category); where += ` AND st.category=$${params.length}`; }
     const { rows } = await query(
       `SELECT st.*, u.name as created_by_name
@@ -33,6 +34,30 @@ exports.createTemplate = async (req, res) => {
     );
     res.status(201).json(rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ error: 'Failed to create signage template' }); }
+};
+
+exports.updateTemplate = async (req, res) => {
+  try {
+    const { rows: cur } = await query(
+      `SELECT * FROM signage_templates WHERE id=$1 AND brand_id=$2`,
+      [req.params.id, req.user.brand_id]
+    );
+    if (!cur.length) return res.status(404).json({ error: 'Signage template not found' });
+    const c = cur[0], b = req.body;
+    // fields not sent keep their current value; fields sent as '' are cleared
+    const val = (k) => (b[k] !== undefined ? (b[k] || null) : c[k]);
+    const { rows } = await query(
+      `UPDATE signage_templates SET title=$1, description=$2, category=$3, dimensions=$4,
+         file_url=$5, thumbnail_url=$6, is_active=$7, updated_at=NOW()
+       WHERE id=$8 AND brand_id=$9 RETURNING *`,
+      [b.title !== undefined ? b.title : c.title, val('description'),
+       b.category !== undefined ? b.category : c.category, val('dimensions'),
+       val('file_url'), val('thumbnail_url'),
+       b.is_active !== undefined ? b.is_active : c.is_active,
+       req.params.id, req.user.brand_id]
+    );
+    res.json(rows[0]);
+  } catch (err) { console.error(err); res.status(500).json({ error: 'Failed to update signage template' }); }
 };
 
 exports.getTemplate = async (req, res) => {
@@ -76,6 +101,14 @@ exports.listPrintRequests = async (req, res) => {
 exports.createPrintRequest = async (req, res) => {
   try {
     const { store_id, template_id, quantity, special_instructions } = req.body;
+    if (template_id) {
+      const { rows: tpl } = await query(
+        `SELECT is_active FROM signage_templates WHERE id=$1 AND brand_id=$2`,
+        [template_id, req.user.brand_id]
+      );
+      if (!tpl.length) return res.status(404).json({ error: 'Signage template not found' });
+      if (!tpl[0].is_active) return res.status(400).json({ error: 'This signage template is inactive', code: 'TEMPLATE_INACTIVE' });
+    }
     const { rows } = await query(
       `INSERT INTO print_requests(brand_id, store_id, template_id, requested_by, quantity,
          special_instructions)

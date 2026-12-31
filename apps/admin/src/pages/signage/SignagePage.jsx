@@ -96,9 +96,21 @@ export default function SignagePage() {
 
   const { data: rawTemplates, isLoading: loadingTemplates, error: errTemplates } = useQuery({
     queryKey: ['signage-templates'],
-    queryFn: () => client.get('/signage/templates'),
+    queryFn: () => client.get('/signage/templates', { params: { include_inactive: 'true' } }),
   })
   const templates = Array.isArray(getData(rawTemplates)) ? getData(rawTemplates) : []
+
+  const [togglingId, setTogglingId] = useState(null)
+  const toggleTemplateActive = async (t) => {
+    const next = !t.is_active
+    if (!next && !window.confirm(`Deactivate "${t.title}"? It will no longer be offered to stores for print requests. You can activate it again at any time.`)) return
+    setTogglingId(t.id)
+    try {
+      await client.put(`/signage/templates/${t.id}`, { is_active: next })
+      qc.invalidateQueries({ queryKey: ['signage-templates'] })
+    } catch { alert(`Failed to ${next ? 'activate' : 'deactivate'} template.`) }
+    finally { setTogglingId(null) }
+  }
 
   const createTemplate = useMutation({
     mutationFn: (payload) => client.post('/signage/templates', payload),
@@ -217,6 +229,20 @@ export default function SignagePage() {
                     {t.dimensions && <span style={s.meta}>{t.dimensions}</span>}
                   </div>
                   {t.description && <div style={s.meta}>{t.description}</div>}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
+                    <button
+                      disabled={togglingId === t.id}
+                      onClick={() => toggleTemplateActive(t)}
+                      style={{
+                        padding: '6px 14px', background: 'transparent', borderRadius: 7,
+                        fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                        color: t.is_active ? '#B45309' : '#047857',
+                        border: `1.5px solid ${t.is_active ? '#F59E0B' : '#10B981'}`,
+                      }}
+                    >
+                      {togglingId === t.id ? '…' : t.is_active ? 'Deactivate' : 'Activate'}
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
