@@ -1,4 +1,5 @@
 import { registerRootComponent } from 'expo';
+import './src/utils/webAlert'; // make Alert.alert work on web
 
 import App from './App';
 
