@@ -1,10 +1,16 @@
 const { query } = require('../../../config/db');
+const { hasFullStoreAccess } = require('../../../middleware/auth');
 
 exports.listBasic = async (req, res) => {
   try {
+    // Admin-level users see every store; everyone else only their assigned stores
+    const restrict = !hasFullStoreAccess(req.user);
     const { rows } = await query(
-      `SELECT id, name, format, status FROM stores WHERE brand_id=$1 AND status='active' ORDER BY name`,
-      [req.user.brand_id]
+      `SELECT s.id, s.name, s.format, s.status FROM stores s
+       WHERE s.brand_id=$1 AND s.status='active'
+       ${restrict ? 'AND s.id IN (SELECT store_id FROM user_stores WHERE user_id=$2)' : ''}
+       ORDER BY s.name`,
+      restrict ? [req.user.brand_id, req.user.id] : [req.user.brand_id]
     );
     res.json(rows);
   } catch (err) { res.status(500).json({ error: 'Failed to list stores' }); }

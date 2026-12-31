@@ -1,5 +1,6 @@
 const { query } = require('../../config/db');
 const { uploadFile, getPresignedUrl } = require('../../config/minio');
+const { hasFullStoreAccess } = require('../../middleware/auth');
 
 // ── Templates ──────────────────────────────────────────────────
 
@@ -220,6 +221,13 @@ exports.startAudit = async (req, res) => {
       [store_id, req.user.brand_id]
     );
     if (!storeCheck.length) return res.status(404).json({ error: 'Store not found' });
+    if (!hasFullStoreAccess(req.user)) {
+      const { rows: assigned } = await query(
+        `SELECT 1 FROM user_stores WHERE user_id=$1 AND store_id=$2`,
+        [req.user.id, store_id]
+      );
+      if (!assigned.length) return res.status(403).json({ error: 'This store is not assigned to you', code: 'STORE_NOT_ASSIGNED' });
+    }
     const { rows } = await query(
       `INSERT INTO audits
         (template_id, schedule_id, store_id, auditor_id, status,

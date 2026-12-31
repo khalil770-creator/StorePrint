@@ -26,6 +26,17 @@ const authenticate = async (req, res, next) => {
   }
 };
 
+// True for users who may see every store: system account (no permissions),
+// wildcard, or any admin-module permission. Everyone else is limited to the
+// stores assigned to them in user_stores.
+const hasFullStoreAccess = (user) => {
+  const perms = user?.permissions;
+  if (!perms || Object.keys(perms).length === 0) return true;
+  if (perms['*']?.['*']) return true;
+  const adminPerms = perms['admin'];
+  return !!(adminPerms && (adminPerms === true || Object.values(adminPerms).some(Boolean)));
+};
+
 const requirePermission = (module, action) => (req, res, next) => {
   const perms = req.user?.permissions;
 
@@ -50,4 +61,4 @@ const requirePermission = (module, action) => (req, res, next) => {
   return res.status(403).json({ error: 'Forbidden' });
 };
 
-module.exports = { authenticate, requirePermission };
+module.exports = { authenticate, requirePermission, hasFullStoreAccess };
