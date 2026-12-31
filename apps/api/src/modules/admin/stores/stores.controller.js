@@ -18,7 +18,7 @@ exports.listBasic = async (req, res) => {
 
 exports.list = async (req, res) => {
   try {
-    const { status, format, region_id, area_id, search, tags, page = 1, limit = 50 } = req.query;
+    const { status, format, region_id, area_id, search, tags, page = 1, limit = 100000 } = req.query; // default = all (was 50)
     const offset = (page - 1) * limit;
     const params = [req.user.brand_id];
     let where = 'WHERE s.brand_id=$1';

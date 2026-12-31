@@ -144,7 +144,7 @@ export default function StoresList() {
   const [page, setPage] = useState(1);
 
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['stores'],
+    queryKey: ['stores', 'list'],
     queryFn: fetchStores,
   });
 

@@ -5,7 +5,7 @@ const { client: redis } = require('../../../config/redis');
 
 exports.list = async (req, res) => {
   try {
-    const { status, role_id, store_id, search, page = 1, limit = 20 } = req.query;
+    const { status, role_id, store_id, search, page = 1, limit = 100000 } = req.query; // default = all (was 20)
     const offset = (page - 1) * limit;
     const params = [req.user.brand_id];
     let where = 'WHERE u.brand_id = $1';
