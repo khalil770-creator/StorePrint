@@ -3,6 +3,7 @@ import { Text, View, TouchableOpacity } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthStore } from '../store/authStore';
 import { usePermissions, TAB_MODULES } from '../utils/permissions';
 import { colors } from '../constants/theme';
@@ -34,6 +35,8 @@ const TABS = [
 
 function MainTabs() {
   const { canAccessTab } = usePermissions();
+  // Android draws edge-to-edge: keep the tab bar clear of the system navigation bar / gesture area
+  const insets = useSafeAreaInsets();
 
   return (
     <Tab.Navigator
@@ -48,8 +51,8 @@ function MainTabs() {
           tabBarStyle: {
             borderTopColor: colors.border,
             backgroundColor: colors.white,
-            height: 60,
-            paddingBottom: 8,
+            height: 60 + insets.bottom,
+            paddingBottom: 8 + insets.bottom,
           },
           tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
           tabBarIcon: ({ focused }) => (
