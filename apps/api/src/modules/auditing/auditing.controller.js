@@ -6,12 +6,17 @@ const { hasFullStoreAccess } = require('../../middleware/auth');
 
 exports.listTemplates = async (req, res) => {
   try {
+    // Optional ?status=published (used by the audit picker); admin screens omit it to manage drafts too
+    const { status } = req.query;
+    const params = [req.user.brand_id];
+    let statusFilter = '';
+    if (status) { params.push(status); statusFilter = ` AND t.status=$${params.length}`; }
     const { rows } = await query(
       `SELECT t.*, COUNT(DISTINCT atc.id) as category_count
        FROM audit_templates t
        LEFT JOIN audit_template_categories atc ON atc.template_id = t.id
-       WHERE t.brand_id=$1 GROUP BY t.id ORDER BY t.name`,
-      [req.user.brand_id]
+       WHERE t.brand_id=$1${statusFilter} GROUP BY t.id ORDER BY t.name`,
+      params
     );
     res.json(rows);
   } catch (err) { res.status(500).json({ error: 'Failed to list templates' }); }
@@ -212,10 +217,13 @@ exports.startAudit = async (req, res) => {
     const { gps } = req.body;
     // Verify template and store belong to this brand
     const { rows: tmplCheck } = await query(
-      `SELECT id FROM audit_templates WHERE id=$1 AND brand_id=$2`,
+      `SELECT id, status FROM audit_templates WHERE id=$1 AND brand_id=$2`,
       [template_id, req.user.brand_id]
     );
     if (!tmplCheck.length) return res.status(404).json({ error: 'Template not found' });
+    if (tmplCheck[0].status !== 'published') {
+      return res.status(400).json({ error: 'This template is not published', code: 'TEMPLATE_NOT_PUBLISHED' });
+    }
     const { rows: storeCheck } = await query(
       `SELECT id FROM stores WHERE id=$1 AND brand_id=$2`,
       [store_id, req.user.brand_id]

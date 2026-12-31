@@ -164,7 +164,7 @@ function NewAuditPicker({ navigation }) {
 
   const { data: templates, isLoading: loadingTemplates, refetch: refetchTemplates } = useQuery({
     queryKey: ['audit-templates'],
-    queryFn: () => client.get('/auditing/templates').then(r => r.data),
+    queryFn: () => client.get('/auditing/templates', { params: { status: 'published' } }).then(r => r.data),
   });
 
   const { data: storesData, isLoading: loadingStores, refetch: refetchStores } = useQuery({
