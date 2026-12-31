@@ -99,6 +99,18 @@ export default function VMPage() {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['vm-templates'] }); setEditingTemplate(null); setTForm(emptyTForm) },
   })
 
+  const [togglingTemplateId, setTogglingTemplateId] = useState(null)
+  const toggleTemplateActive = async (t) => {
+    const next = !t.is_active
+    if (!next && !window.confirm(`Deactivate "${t.title}"? It will no longer be offered for new tasks. You can activate it again at any time.`)) return
+    setTogglingTemplateId(t.id)
+    try {
+      await client.put(`/vm/templates/${t.id}`, { is_active: next })
+      qc.invalidateQueries({ queryKey: ['vm-templates'] })
+    } catch { alert(`Failed to ${next ? 'activate' : 'deactivate'} template.`) }
+    finally { setTogglingTemplateId(null) }
+  }
+
   const deleteTemplate = async (t) => {
     if (!window.confirm(`Delete template "${t.title}"? This cannot be undone.`)) return
     setDeletingTemplateId(t.id)
@@ -258,6 +270,15 @@ export default function VMPage() {
                     <button style={s.deleteBtn} disabled={deletingTemplateId === t.id} onClick={() => deleteTemplate(t)}>
                       {deletingTemplateId === t.id ? '…' : 'Delete'}
                     </button>
+                    <button
+                      style={t.is_active
+                        ? { ...s.deleteBtn, color: '#B45309', border: '1.5px solid #F59E0B' }
+                        : { ...s.deleteBtn, color: '#047857', border: '1.5px solid #10B981' }}
+                      disabled={togglingTemplateId === t.id}
+                      onClick={() => toggleTemplateActive(t)}
+                    >
+                      {togglingTemplateId === t.id ? '…' : t.is_active ? 'Deactivate' : 'Activate'}
+                    </button>
                     <button style={s.editBtn} onClick={() => openEditTemplate(t)}>Edit</button>
                   </div>
                 </div>
@@ -415,7 +436,7 @@ export default function VMPage() {
               <FormField label="Template">
                 <select style={SELECT} value={taskForm.template_id} onChange={(e) => setTaskForm((f) => ({ ...f, template_id: e.target.value }))}>
                   <option value="">— Select Template —</option>
-                  {templates.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+                  {templates.filter((t) => t.is_active).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
                 </select>
               </FormField>
               <FormField label="Assigned To">

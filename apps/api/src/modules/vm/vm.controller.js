@@ -4,11 +4,13 @@ const { query } = require('../../config/db');
 
 exports.listTemplates = async (req, res) => {
   try {
+    // Optional ?active=true (pickers / staff screens); admin screens omit it to manage inactive ones too
+    const onlyActive = req.query.active === 'true';
     const { rows } = await query(
       `SELECT t.*, u.name as created_by_name
        FROM vm_templates t
        LEFT JOIN users u ON u.id = t.created_by
-       WHERE t.brand_id=$1
+       WHERE t.brand_id=$1${onlyActive ? ' AND t.is_active = TRUE' : ''}
        ORDER BY t.created_at DESC`,
       [req.user.brand_id]
     );
@@ -33,16 +35,23 @@ exports.createTemplate = async (req, res) => {
 
 exports.updateTemplate = async (req, res) => {
   try {
-    const { title, description, zone_name, planogram_url, instructions, is_active } = req.body;
+    const { rows: cur } = await query(
+      `SELECT * FROM vm_templates WHERE id=$1 AND brand_id=$2`,
+      [req.params.id, req.user.brand_id]
+    );
+    if (!cur.length) return res.status(404).json({ error: 'Template not found' });
+    const c = cur[0], b = req.body;
+    // fields not sent keep their current value; fields sent as '' are cleared
+    const val = (k) => (b[k] !== undefined ? (b[k] || null) : c[k]);
     const { rows } = await query(
       `UPDATE vm_templates SET title=$1, description=$2, zone_name=$3, planogram_url=$4,
          instructions=$5, is_active=$6, updated_at=NOW()
        WHERE id=$7 AND brand_id=$8 RETURNING *`,
-      [title, description || null, zone_name || null, planogram_url || null,
-       instructions || null, is_active !== undefined ? is_active : true,
+      [b.title !== undefined ? b.title : c.title, val('description'), val('zone_name'),
+       val('planogram_url'), val('instructions'),
+       b.is_active !== undefined ? b.is_active : c.is_active,
        req.params.id, req.user.brand_id]
     );
-    if (!rows.length) return res.status(404).json({ error: 'Template not found' });
     res.json(rows[0]);
   } catch (err) { console.error(err); res.status(500).json({ error: 'Failed to update VM template' }); }
 };
@@ -87,6 +96,14 @@ exports.listTasks = async (req, res) => {
 exports.createTask = async (req, res) => {
   try {
     const { template_id, store_id, assigned_to, title, due_date, priority } = req.body;
+    if (template_id) {
+      const { rows: tpl } = await query(
+        `SELECT is_active FROM vm_templates WHERE id=$1 AND brand_id=$2`,
+        [template_id, req.user.brand_id]
+      );
+      if (!tpl.length) return res.status(404).json({ error: 'Template not found' });
+      if (!tpl[0].is_active) return res.status(400).json({ error: 'This template is inactive', code: 'TEMPLATE_INACTIVE' });
+    }
     const { rows } = await query(
       `INSERT INTO vm_tasks(brand_id, template_id, store_id, assigned_to, title, due_date,
          priority, created_by)

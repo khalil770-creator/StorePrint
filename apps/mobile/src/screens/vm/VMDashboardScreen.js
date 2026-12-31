@@ -27,7 +27,7 @@ export default function VMDashboardScreen({ navigation }) {
   });
   const { data: templatesData, isLoading: loadingTemplates } = useQuery({
     queryKey: ['vm-templates'],
-    queryFn: () => client.get('/vm/templates').then(r => r.data),
+    queryFn: () => client.get('/vm/templates', { params: { active: 'true' } }).then(r => r.data),
   });
 
   const tasks     = Array.isArray(tasksData)     ? tasksData     : [];
