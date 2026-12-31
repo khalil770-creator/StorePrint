@@ -8,7 +8,8 @@ import PageHeader from '../../components/PageHeader'
 
 // ─── data fetcher ────────────────────────────────────────────────────────────
 const fetchUsers = async () => {
-  const { data } = await client.get('/users')
+  // the API paginates (default 20); ask for everything and paginate in the UI
+  const { data } = await client.get('/users', { params: { page: 1, limit: 100000 } })
   // accept { data: [...] } or plain array
   return Array.isArray(data) ? data : (data.data ?? [])
 }
@@ -132,6 +133,8 @@ const s = {
 export default function UsersList() {
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
+  const [pageSize, setPageSize] = useState(20) // 0 = All
+  const [page, setPage] = useState(1)
 
   const {
     data: users = [],
@@ -153,6 +156,19 @@ export default function UsersList() {
         u.email?.toLowerCase().includes(q),
     )
   }, [users, search])
+
+  const total = filtered.length
+  const totalPages = pageSize === 0 ? 1 : Math.max(1, Math.ceil(total / pageSize))
+  const currentPage = Math.min(page, totalPages)
+  const startIdx = pageSize === 0 ? 0 : (currentPage - 1) * pageSize
+  const endIdx = pageSize === 0 ? total : Math.min(startIdx + pageSize, total)
+  const visible = filtered.slice(startIdx, endIdx)
+
+  const pagerBtn = (disabled) => ({
+    padding: '6px 14px', borderRadius: 8, border: `1px solid ${colors.border || '#D1D5DB'}`,
+    background: colors.white, fontSize: 13, fontWeight: 600,
+    cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1,
+  })
 
   const pageActions = (
     <button style={s.addBtn} onClick={() => navigate('/admin/users/new')}>
@@ -176,7 +192,7 @@ export default function UsersList() {
           type="text"
           placeholder="Search by name or email…"
           value={search}
-          onChange={e => setSearch(e.target.value)}
+          onChange={e => { setSearch(e.target.value); setPage(1) }}
           aria-label="Search users"
         />
       </div>
@@ -215,7 +231,7 @@ export default function UsersList() {
                   </td>
                 </tr>
               ) : (
-                filtered.map(user => (
+                visible.map(user => (
                   <UserRow
                     key={user.id}
                     user={user}
@@ -225,6 +241,37 @@ export default function UsersList() {
               )}
             </tbody>
           </table>
+        )}
+
+        {!isLoading && !isError && total > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        flexWrap: 'wrap', gap: 12, padding: '14px 20px', borderTop: '1px solid #E5E7EB', fontSize: 13 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              Rows per page
+              <select
+                value={pageSize}
+                onChange={e => { setPageSize(Number(e.target.value)); setPage(1) }}
+                aria-label="Rows per page"
+                style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #D1D5DB', fontSize: 13 }}
+              >
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={0}>All</option>
+              </select>
+            </label>
+            <span>Showing {startIdx + 1}–{endIdx} of {total}</span>
+            {pageSize !== 0 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button style={pagerBtn(currentPage <= 1)} disabled={currentPage <= 1}
+                        onClick={() => setPage(currentPage - 1)}>Previous</button>
+                <span>Page {currentPage} of {totalPages}</span>
+                <button style={pagerBtn(currentPage >= totalPages)} disabled={currentPage >= totalPages}
+                        onClick={() => setPage(currentPage + 1)}>Next</button>
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
