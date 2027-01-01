@@ -1,4 +1,14 @@
 const { query } = require('../../config/db');
+const { hasFullStoreAccess } = require('../../middleware/auth');
+
+// Stores this user may see: null = all stores (admin / full access), otherwise the array of assigned store ids
+// (a store user gets one, an area manager gets several).
+const assignedStoreIds = async (user) => {
+  if (hasFullStoreAccess(user)) return null;
+  const { rows } = await query(`SELECT store_id FROM user_stores WHERE user_id=$1`, [user.id]);
+  return rows.map(r => String(r.store_id).toLowerCase());
+};
+const canSeeStore = (ids, storeId) => ids === null || ids.includes(String(storeId || '').toLowerCase());
 
 exports.myStore = async (req, res) => {
   try {
@@ -38,6 +48,11 @@ exports.clockIn = async (req, res) => {
   try {
     const { store_id, shift_id } = req.body;
     const { gps } = req.body;
+
+    const myStores = await assignedStoreIds(req.user);
+    if (!canSeeStore(myStores, store_id)) {
+      return res.status(403).json({ error: 'This store is not assigned to you', code: 'STORE_NOT_ASSIGNED' });
+    }
 
     // Check already clocked in
     const { rows: active } = await query(
@@ -124,6 +139,8 @@ exports.myAttendance = async (req, res) => {
 
 exports.storeAttendance = async (req, res) => {
   try {
+    const myStores = await assignedStoreIds(req.user);
+    if (!canSeeStore(myStores, req.params.storeId)) return res.status(403).json({ error: 'You do not have access to this store' });
     const { date } = req.query;
     const params = [req.params.storeId, req.user.brand_id];
     let where = 'WHERE a.store_id=$1 AND st.brand_id=$2';
@@ -143,6 +160,8 @@ exports.storeAttendance = async (req, res) => {
 
 exports.livePresence = async (req, res) => {
   try {
+    const myStores = await assignedStoreIds(req.user);
+    if (!canSeeStore(myStores, req.params.storeId)) return res.status(403).json({ error: 'You do not have access to this store' });
     const { rows } = await query(
       `SELECT u.id as user_id, u.name, u.email, r.name as role, a.clock_in_at, a.is_late,
               st.name as store_name,
@@ -161,6 +180,10 @@ exports.livePresence = async (req, res) => {
 
 exports.allLivePresence = async (req, res) => {
   try {
+    const myStores = await assignedStoreIds(req.user);
+    const params = [req.user.brand_id];
+    let storeFilter = '';
+    if (myStores !== null) { params.push(myStores); storeFilter = ` AND a.store_id = ANY($2::uuid[])`; }
     const { rows } = await query(
       `SELECT u.id as user_id, u.name, u.email, r.name as role, a.clock_in_at, a.is_late,
               st.name as store_name,
@@ -169,9 +192,9 @@ exports.allLivePresence = async (req, res) => {
        JOIN users u ON u.id = a.user_id
        JOIN stores st ON st.id = a.store_id
        LEFT JOIN roles r ON r.id = u.role_id
-       WHERE st.brand_id=$1 AND a.clock_out_at IS NULL
+       WHERE st.brand_id=$1 AND a.clock_out_at IS NULL${storeFilter}
        ORDER BY st.name, a.clock_in_at`,
-      [req.user.brand_id]
+      params
     );
     res.json(rows);
   } catch (err) { res.status(500).json({ error: 'Failed to get live presence' }); }
@@ -180,8 +203,10 @@ exports.allLivePresence = async (req, res) => {
 exports.listRosters = async (req, res) => {
   try {
     const { store_id } = req.query;
+    const myStores = await assignedStoreIds(req.user);
     const params = [req.user.brand_id];
     let where = 'WHERE st.brand_id=$1';
+    if (myStores !== null) { params.push(myStores); where += ` AND rs.store_id = ANY($${params.length}::uuid[])`; }
     if (store_id) { params.push(store_id); where += ` AND rs.store_id=$${params.length}`; }
     const { rows } = await query(
       `SELECT rs.*, st.name as store_name, COUNT(sh.id) as shift_count
@@ -221,6 +246,8 @@ exports.getRoster = async (req, res) => {
       [req.params.id, req.user.brand_id]
     );
     if (!roster.length) return res.status(404).json({ error: 'Roster not found' });
+    const myStores = await assignedStoreIds(req.user);
+    if (!canSeeStore(myStores, roster[0].store_id)) return res.status(404).json({ error: 'Roster not found' });
     const { rows: shifts } = await query(
       `SELECT sh.*, u.name as user_name, u.email FROM shifts sh
        JOIN users u ON u.id = sh.user_id
