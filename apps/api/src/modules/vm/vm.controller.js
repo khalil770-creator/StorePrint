@@ -1,4 +1,16 @@
 const { query } = require('../../config/db');
+const { hasFullStoreAccess } = require('../../middleware/auth');
+
+// VM task visibility. Admin / full access sees every task. Everyone else sees a task only when it is
+// assigned to them, or when it is not assigned to anyone and belongs to one of their stores.
+const myStoreIds = async (user) => {
+  const { rows } = await query(`SELECT store_id FROM user_stores WHERE user_id=$1`, [user.id]);
+  return rows.map(r => String(r.store_id).toLowerCase());
+};
+const taskVisibleTo = (user, stores, task) =>
+  hasFullStoreAccess(user) ||
+  String(task.assigned_to || '') === String(user.id) ||
+  (!task.assigned_to && stores.includes(String(task.store_id).toLowerCase()));
 
 // ── VM Templates ──────────────────────────────────────────────
 
@@ -77,6 +89,12 @@ exports.listTasks = async (req, res) => {
     if (store_id)    { params.push(store_id);    where += ` AND vt.store_id=$${params.length}`; }
     if (status)      { params.push(status);      where += ` AND vt.status=$${params.length}`; }
     if (assigned_to) { params.push(assigned_to); where += ` AND vt.assigned_to=$${params.length}`; }
+    if (!hasFullStoreAccess(req.user)) {
+      params.push(req.user.id);
+      const uIdx = params.length;
+      params.push(await myStoreIds(req.user));
+      where += ` AND (vt.assigned_to=$${uIdx} OR (vt.assigned_to IS NULL AND vt.store_id = ANY($${params.length}::uuid[])))`;
+    }
 
     const { rows } = await query(
       `SELECT vt.*, s.name as store_name, u.name as assigned_to_name,
@@ -128,6 +146,9 @@ exports.getTask = async (req, res) => {
       [req.params.id, req.user.brand_id]
     );
     if (!task.length) return res.status(404).json({ error: 'VM task not found' });
+    if (!taskVisibleTo(req.user, hasFullStoreAccess(req.user) ? [] : await myStoreIds(req.user), task[0])) {
+      return res.status(404).json({ error: 'VM task not found' });
+    }
 
     // Get latest submission and its photos
     const { rows: submissions } = await query(
@@ -159,10 +180,17 @@ exports.submitTask = async (req, res) => {
     const { store_id, notes, photos = [], gps } = req.body;
 
     const { rows: task } = await query(
-      `SELECT id, brand_id, template_id FROM vm_tasks WHERE id=$1 AND brand_id=$2`,
+      `SELECT id, brand_id, template_id, store_id, assigned_to FROM vm_tasks WHERE id=$1 AND brand_id=$2`,
       [req.params.id, req.user.brand_id]
     );
     if (!task.length) return res.status(404).json({ error: 'VM task not found' });
+    if (!taskVisibleTo(req.user, hasFullStoreAccess(req.user) ? [] : await myStoreIds(req.user), task[0])) {
+      return res.status(403).json({ error: 'This task is not assigned to you', code: 'TASK_NOT_ASSIGNED' });
+    }
+    // the GPS check ran against the store sent by the app: it must be this task's store
+    if (String(store_id || '').toLowerCase() !== String(task[0].store_id).toLowerCase()) {
+      return res.status(400).json({ error: 'store_id does not match this task', code: 'STORE_MISMATCH' });
+    }
 
     // Auto-score: photos provided / expected (simple ratio based on photo count)
     const photoCount = Array.isArray(photos) ? photos.length : 0;
