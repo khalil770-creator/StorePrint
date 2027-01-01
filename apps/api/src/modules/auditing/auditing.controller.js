@@ -1,4 +1,4 @@
-const { query } = require('../../config/db');
+const { query, getClient } = require('../../config/db');
 const { uploadFile, getPresignedUrl } = require('../../config/minio');
 const { hasFullStoreAccess } = require('../../middleware/auth');
 
@@ -75,48 +75,114 @@ exports.getTemplate = async (req, res) => {
 };
 
 exports.updateTemplate = async (req, res) => {
+  const client = await getClient();
   try {
     const { name, description, status, categories } = req.body;
+    await client.query('BEGIN');
+
     // COALESCE keeps existing values when a field is not sent (e.g. publish/unpublish only sends status)
-    const { rows: upd } = await query(
+    const { rows: upd } = await client.query(
       `UPDATE audit_templates SET name=COALESCE($1,name), description=COALESCE($2,description),
               status=COALESCE($3,status), updated_at=NOW()
        WHERE id=$4 AND brand_id=$5 RETURNING id`,
       [name ?? null, description ?? null, status ?? null, req.params.id, req.user.brand_id]
     );
-    if (!upd.length) return res.status(404).json({ error: 'Template not found' });
+    if (!upd.length) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Template not found' }); }
 
-    // Only replace categories/questions when the client actually sent them.
-    // Otherwise (e.g. publish toggle) leave the existing structure untouched.
-    if (!Array.isArray(categories)) return res.json({ message: 'Template updated' });
-    const { rows: existingCats } = await query(
-      `SELECT id FROM audit_template_categories WHERE template_id=$1`,
-      [req.params.id]
-    );
-    for (const cat of existingCats) {
-      await query(`DELETE FROM audit_template_questions WHERE category_id=$1`, [cat.id]);
-    }
-    await query(`DELETE FROM audit_template_categories WHERE template_id=$1`, [req.params.id]);
+    // Only touch categories/questions when the client actually sent them (publish toggle does not).
+    if (Array.isArray(categories)) {
+      // Save IN PLACE (match by id) instead of delete + re-insert: past audit answers and corrective
+      // actions point at question ids, so questions that already exist must keep their id.
+      const { rows: exCats } = await client.query(
+        `SELECT * FROM audit_template_categories WHERE template_id=$1`, [req.params.id]);
+      const { rows: exQs } = await client.query(
+        `SELECT q.* FROM audit_template_questions q
+         JOIN audit_template_categories c ON c.id = q.category_id WHERE c.template_id=$1`, [req.params.id]);
+      const catById = new Map(exCats.map(c => [String(c.id), c]));
+      const qById   = new Map(exQs.map(q => [String(q.id), q]));
+      const keepCats = new Set();
+      const keepQs   = new Set();
+      // a field that was not sent keeps its stored value (older builders do not send every field)
+      const pick = (sent, stored, dflt) => (sent !== undefined ? sent : (stored !== undefined && stored !== null ? stored : dflt));
 
-    for (const [i, cat] of categories.entries()) {
-      const { rows: catRows } = await query(
-        `INSERT INTO audit_template_categories(template_id, name, weight, sort_order)
-         VALUES($1,$2,$3,$4) RETURNING id`,
-        [req.params.id, cat.name, cat.weight || 1.0, i]
-      );
-      for (const [j, q] of (cat.questions || []).entries()) {
-        await query(
-          `INSERT INTO audit_template_questions
-            (category_id, text, type, weight, required, required_photo, is_critical, pass_criteria, sort_order)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [catRows[0].id, q.text, q.type || 'yes_no', q.weight || 1, q.required || false,
-           q.required_photo || false, q.is_critical || false, q.pass_criteria || null, j]
-        );
+      for (const [i, cat] of categories.entries()) {
+        const exC = cat.id ? catById.get(String(cat.id)) : null;
+        let catId;
+        if (exC) {
+          catId = exC.id;
+          keepCats.add(String(catId));
+          await client.query(
+            `UPDATE audit_template_categories SET name=$1, weight=$2, sort_order=$3 WHERE id=$4`,
+            [cat.name, pick(cat.weight, exC.weight, 1.0), i, catId]
+          );
+        } else {
+          const { rows: ins } = await client.query(
+            `INSERT INTO audit_template_categories(template_id, name, weight, sort_order)
+             VALUES($1,$2,$3,$4) RETURNING id`,
+            [req.params.id, cat.name, cat.weight || 1.0, i]
+          );
+          catId = ins[0].id;
+          keepCats.add(String(catId));
+        }
+
+        for (const [j, q] of (cat.questions || []).entries()) {
+          const exQ = q.id ? qById.get(String(q.id)) : null;
+          if (exQ) {
+            keepQs.add(String(exQ.id));
+            await client.query(
+              `UPDATE audit_template_questions
+                  SET category_id=$1, text=$2, type=$3, weight=$4, required=$5,
+                      required_photo=$6, is_critical=$7, pass_criteria=$8, sort_order=$9
+                WHERE id=$10`,
+              [catId, q.text, q.type || exQ.type || 'yes_no',
+               pick(q.weight, exQ.weight, 1), pick(q.required, exQ.required, false),
+               pick(q.required_photo, exQ.required_photo, false), pick(q.is_critical, exQ.is_critical, false),
+               q.pass_criteria !== undefined ? (q.pass_criteria || null) : exQ.pass_criteria, j, exQ.id]
+            );
+          } else {
+            const { rows: insQ } = await client.query(
+              `INSERT INTO audit_template_questions
+                (category_id, text, type, weight, required, required_photo, is_critical, pass_criteria, sort_order)
+               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+              [catId, q.text, q.type || 'yes_no', q.weight || 1, q.required || false,
+               q.required_photo || false, q.is_critical || false, q.pass_criteria || null, j]
+            );
+            keepQs.add(String(insQ[0].id));
+          }
+        }
+      }
+
+      // Removed questions: only allowed when nothing refers to them
+      for (const exQ of exQs) {
+        if (keepQs.has(String(exQ.id))) continue;
+        const { rows: used } = await client.query(
+          `SELECT 1 FROM audit_responses WHERE question_id=$1
+           UNION ALL SELECT 1 FROM corrective_actions WHERE question_id=$1 LIMIT 1`, [exQ.id]);
+        if (used.length) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            error: `The question "${exQ.text}" already has audit answers and cannot be removed. Edit its text instead, or unpublish this template and create a new one.`,
+            code: 'QUESTION_HAS_RESPONSES',
+          });
+        }
+        await client.query(`DELETE FROM audit_template_questions WHERE id=$1`, [exQ.id]);
+      }
+      for (const exC of exCats) {
+        if (!keepCats.has(String(exC.id))) {
+          await client.query(`DELETE FROM audit_template_categories WHERE id=$1`, [exC.id]);
+        }
       }
     }
 
+    await client.query('COMMIT');
     res.json({ message: 'Template updated' });
-  } catch (err) { console.error(err); res.status(500).json({ error: 'Failed to update template' }); }
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error(err);
+    res.status(500).json({ error: 'Failed to update template' });
+  } finally {
+    client.release();
+  }
 };
 
 exports.deleteTemplate = async (req, res) => {

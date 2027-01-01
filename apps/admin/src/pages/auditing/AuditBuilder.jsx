@@ -46,9 +46,11 @@ export default function AuditBuilder() {
     setCategories(
       t.categories?.length
         ? t.categories.map((c) => ({
+            ...c, // keep id and weight so saving updates in place
             name: c.name || '',
             questions: c.questions?.length
               ? c.questions.map((q) => ({
+                  ...q, // keep id, required_photo, is_critical, pass_criteria
                   text: q.text || '',
                   type: q.type || 'yes_no',
                   weight: q.weight ?? 1,
@@ -71,7 +73,7 @@ export default function AuditBuilder() {
       navigate('/admin/audit-templates')
     },
     onError: (err) => {
-      window.alert('Error: ' + (err?.response?.data?.message || err.message))
+      window.alert('Error: ' + (err?.response?.data?.error || err?.response?.data?.message || err.message))
     },
   })
 
